@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Create Account — CloudCost</title>
+<link rel="stylesheet" href="../css/shared.css">
+<link rel="stylesheet" href="../css/auth.css">
+</head>
+<body>
+<div class="bg-grid"></div>
+<div class="auth-container">
+  <div class="auth-left">
+    <div class="brand">
+      <div class="brand-icon">CC</div>
+      <div><h1 class="brand-title">CloudCost</h1><p class="brand-sub">AWS spend monitoring and alerts</p></div>
+    </div>
+    <div class="features">
+      <div class="feature-item"><div class="feature-icon">01</div><div><div class="feature-title">Service tracking</div><div class="feature-desc">Monitor EC2, S3, RDS, Lambda, and other AWS services in one place</div></div></div>
+      <div class="feature-item"><div class="feature-icon">02</div><div><div class="feature-title">Email notifications</div><div class="feature-desc">Alerts are sent to your registered email when spend is unusual</div></div></div>
+      <div class="feature-item"><div class="feature-icon">03</div><div><div class="feature-title">Daily spend checks</div><div class="feature-desc">Compare today's costs against your recent daily average</div></div></div>
+      <div class="feature-item"><div class="feature-icon">04</div><div><div class="feature-title">Configurable thresholds</div><div class="feature-desc">Set monthly budgets and spike sensitivity in Settings</div></div></div>
+    </div>
+  </div>
+  <div class="auth-right">
+    <div class="auth-card">
+      <div class="auth-header">
+        <h2 class="auth-title">Create account</h2>
+        <p class="auth-subtitle">Register to start tracking cloud costs</p>
+      </div>
+      <form id="signup-form" class="auth-form">
+        <div class="form-group"><label class="form-label">Full name</label><input type="text" id="name" class="form-input" placeholder="Jane Smith" required></div>
+        <div class="form-group"><label class="form-label">Email</label><input type="email" id="email" class="form-input" placeholder="name@company.com" required></div>
+        <div class="form-group"><label class="form-label">Password</label>
+          <div class="input-wrap"><input type="password" id="password" class="form-input" placeholder="At least 6 characters" required><button type="button" class="eye-btn" onclick="togglePwd('password',this)">Show</button></div>
+        </div>
+        <div class="form-group"><label class="form-label">Confirm password</label>
+          <div class="input-wrap"><input type="password" id="confirm" class="form-input" placeholder="Re-enter password" required><button type="button" class="eye-btn" onclick="togglePwd('confirm',this)">Show</button></div>
+        </div>
+        <div id="err" class="error-msg hidden"></div>
+        <button type="submit" id="btn" class="btn btn-primary btn-lg w-full">
+          <span id="btn-text">Create account</span><div id="spinner" class="spinner hidden"></div>
+        </button>
+      </form>
+      <div class="auth-footer">Already registered? <a href="login.html">Sign in</a></div>
+    </div>
+  </div>
+</div>
+<div id="toast-container"></div>
+<script src="../js/shared.js"></script>
+<script>
+if (getToken()) location.href = 'dashboard.html';
+function togglePwd(id, btn) {
+  const i = document.getElementById(id);
+  const show = i.type === 'password';
+  i.type = show ? 'text' : 'password';
+  btn.textContent = show ? 'Hide' : 'Show';
+}
+document.getElementById('signup-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const name = document.getElementById('name').value.trim();
+  const email = document.getElementById('email').value.trim();
+  const pwd = document.getElementById('password').value;
+  const conf = document.getElementById('confirm').value;
+  const err = document.getElementById('err');
+  err.classList.add('hidden');
+  if (pwd !== conf) { err.textContent = 'Passwords do not match'; err.classList.remove('hidden'); return; }
+  const btn = document.getElementById('btn'); btn.disabled = true;
+  document.getElementById('btn-text').textContent = 'Creating account...';
+  document.getElementById('spinner').classList.remove('hidden');
+  try {
+    const res = await apiFetch('/auth/signup', { method:'POST', body:JSON.stringify({name,email,password:pwd}) });
+    saveAuth(res.data); showToast('Account created');
+    setTimeout(() => location.href = 'dashboard.html', 700);
+  } catch(e) {
+    err.textContent = e.message || 'Signup failed'; err.classList.remove('hidden');
+    btn.disabled = false; document.getElementById('btn-text').textContent = 'Create account';
+    document.getElementById('spinner').classList.add('hidden');
+  }
+});
+</script>
+</body>
+</html>

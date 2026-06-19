@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Services — CloudCost</title>
+<link rel="stylesheet" href="../css/shared.css"><link rel="stylesheet" href="../css/dashboard.css">
+</head>
+<body>
+<div class="bg-grid"></div>
+<div class="app-layout">
+  <aside id="sidebar"></aside>
+  <main class="main-content">
+    <div class="page-header">
+      <div><h1 class="page-title">Services</h1><p class="page-sub">Manage AWS resources and per-service budgets</p></div>
+      <button class="btn btn-primary" onclick="openModal('launch-modal')">Add service</button>
+    </div>
+    <div class="page-body">
+      <div style="display:flex;gap:8px;margin-bottom:20px;flex-wrap:wrap">
+        <button class="btn btn-primary btn-sm filter-btn" onclick="setFilter('ALL',this)">All</button>
+        <button class="btn btn-secondary btn-sm filter-btn" onclick="setFilter('RUNNING',this)">Running</button>
+        <button class="btn btn-secondary btn-sm filter-btn" onclick="setFilter('STOPPED',this)">Stopped</button>
+        <button class="btn btn-secondary btn-sm filter-btn" onclick="setFilter('TERMINATED',this)">Terminated</button>
+      </div>
+      <div id="svc-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px">
+        <div class="empty-state" style="grid-column:1/-1"><div style="display:flex;justify-content:center"><div class="spinner" style="width:32px;height:32px;border-width:3px"></div></div><div class="empty-title" style="margin-top:16px">Loading...</div></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- Launch Modal -->
+<div class="modal-overlay hidden" id="launch-modal" onclick="if(event.target===this)closeModal('launch-modal')">
+  <div class="modal">
+    <div class="modal-header"><span class="modal-title">Add service</span><button class="modal-close" onclick="closeModal('launch-modal')">&times;</button></div>
+    <form id="launch-form" style="display:flex;flex-direction:column;gap:16px">
+      <div class="form-group"><label class="form-label">Service Type</label>
+        <select id="l-type" class="form-select" required onchange="updateHint()">
+          <option value="">Select service...</option>
+          <option value="EC2">EC2 — Elastic Compute Cloud</option>
+          <option value="S3">S3 — Simple Storage Service</option>
+          <option value="RDS">RDS — Relational Database</option>
+          <option value="LAMBDA">Lambda — Serverless Functions</option>
+          <option value="CLOUDFRONT">CloudFront — CDN</option>
+          <option value="EKS">EKS — Kubernetes</option>
+          <option value="ELASTICACHE">ElastiCache — In-memory cache</option>
+          <option value="SNS">SNS — Notifications</option>
+        </select>
+        <div id="hint" style="font-size:12px;color:var(--accent-blue);margin-top:4px"></div>
+      </div>
+      <div class="form-group"><label class="form-label">Service Name</label><input type="text" id="l-name" class="form-input" placeholder="e.g. prod-web-server" required></div>
+      <div class="form-group"><label class="form-label">AWS Region</label>
+        <select id="l-region" class="form-select">
+          <option value="us-east-1">US East (N. Virginia)</option>
+          <option value="us-west-2">US West (Oregon)</option>
+          <option value="eu-west-1">Europe (Ireland)</option>
+          <option value="ap-south-1">Asia Pacific (Mumbai)</option>
+          <option value="ap-southeast-1">Asia Pacific (Singapore)</option>
+          <option value="eu-central-1">Europe (Frankfurt)</option>
+          <option value="ap-northeast-1">Asia Pacific (Tokyo)</option>
+        </select>
+      </div>
+      <div class="form-group"><label class="form-label">Monthly Budget ($)</label><input type="number" id="l-budget" class="form-input" placeholder="100" min="1" value="100"></div>
+      <div style="display:flex;gap:12px;margin-top:8px">
+        <button type="button" class="btn btn-secondary" onclick="closeModal('launch-modal')" style="flex:1">Cancel</button>
+        <button type="submit" id="l-btn" class="btn btn-primary" style="flex:2"><span id="l-btn-text">Add service</span><div id="l-spinner" class="spinner hidden"></div></button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Status Modal -->
+<div class="modal-overlay hidden" id="status-modal" onclick="if(event.target===this)closeModal('status-modal')">
+  <div class="modal">
+    <div class="modal-header"><span class="modal-title" id="sm-title">Manage Service</span><button class="modal-close" onclick="closeModal('status-modal')">✕</button></div>
+    <p style="color:var(--text-secondary);font-size:14px;margin-bottom:16px" id="sm-desc"></p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap" id="sm-btns"></div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+<script src="../js/shared.js"></script>
+<script>
+requireAuth(); injectSidebar();
+const RATES = {EC2:0.096,S3:0.023,RDS:0.17,LAMBDA:0.0002,CLOUDFRONT:0.0085,EKS:0.1,ELASTICACHE:0.068,SNS:0.0005};
+let allSvcs=[]; let filter='ALL';
+let selectedSvc = null;
+
+document.addEventListener('DOMContentLoaded', () => {
+  load();
+  document.getElementById('svc-grid').addEventListener('click', e => {
+    const manage = e.target.closest('[data-manage-id]');
+    if (manage) openStatusModal(Number(manage.dataset.manageId));
+  });
+  document.getElementById('sm-btns').addEventListener('click', e => {
+    const btn = e.target.closest('[data-status]');
+    if (btn && selectedSvc) doStatus(selectedSvc.id, btn.dataset.status);
+  });
+});
+
+function updateHint() {
+  const t = document.getElementById('l-type').value;
+  document.getElementById('hint').textContent = t&&RATES[t] ? `Base rate: ${fmt$(RATES[t],4)}/hr ≈ ${fmt$(RATES[t]*730,2)}/mo` : '';
+}
+
+async function load() {
+  try { const r = await apiFetch('/services'); allSvcs = r.data||[]; render(); }
+  catch(e) { showToast('Failed to load services','error'); }
+}
+
+function setFilter(f, btn) {
+  filter = f;
+  document.querySelectorAll('.filter-btn').forEach(b => { b.className = 'btn btn-secondary btn-sm filter-btn'; });
+  btn.className = 'btn btn-primary btn-sm filter-btn';
+  render();
+}
+
+function render() {
+  const g = document.getElementById('svc-grid');
+  const list = filter==='ALL' ? allSvcs : allSvcs.filter(s=>s.status===filter);
+  if (!list.length) { g.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><div class="empty-title">No ${filter==='ALL'?'':filter.toLowerCase()+' '}services</div><div class="empty-desc">Add a service to start tracking costs</div><button class="btn btn-primary" style="margin-top:16px" onclick="openModal('launch-modal')">Add service</button></div>`; return; }
+  g.innerHTML = list.map(s => {
+    const pct = s.monthlyBudget ? Math.min(100,(parseFloat(s.monthlyCost)/parseFloat(s.monthlyBudget)*100)) : 0;
+    const cls = pct>=90?'danger':pct>=70?'warning':'';
+    return `<div class="service-card">
+      <div class="service-card-header">
+        <div class="service-icon icon-${s.serviceType.toLowerCase()}">${s.serviceType}</div>
+        <div style="flex:1;min-width:0"><div class="service-card-name">${s.serviceName}</div><div class="service-card-type">${s.serviceType} · ${s.region}</div></div>
+        <span class="badge badge-${s.status.toLowerCase()}">${s.status}</span>
+      </div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--text-muted)">
+        <span>Launched: <span style="color:var(--text-secondary)">${fmtDate(s.launchedAt)}</span></span>
+        <span>Budget: <span style="color:var(--text-secondary)">${fmt$(s.monthlyBudget)}/mo</span></span>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:flex-end">
+        <div><div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px">This Month</div><div class="cost-value">${fmt$(s.monthlyCost,4)}</div></div>
+        ${s.status!=='TERMINATED'?`<button type="button" class="btn btn-secondary btn-sm" data-manage-id="${s.id}">Manage</button>`:''}
+      </div>
+      ${s.monthlyBudget?`<div><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);margin-bottom:4px"><span>Budget</span><span>${pct.toFixed(1)}%</span></div><div class="progress-bar"><div class="progress-fill ${cls}" style="width:${pct}%"></div></div></div>`:''}
+    </div>`;
+  }).join('');
+}
+
+function openStatusModal(id) {
+  selectedSvc = allSvcs.find(s => s.id === id);
+  if (!selectedSvc) return;
+  document.getElementById('sm-title').textContent = 'Manage: ' + selectedSvc.serviceName;
+  document.getElementById('sm-desc').textContent = 'Current status: ' + selectedSvc.status;
+  const cur = selectedSvc.status;
+  const acts = [
+    {s:'RUNNING',l:'Start',show:cur!=='RUNNING'},
+    {s:'STOPPED',l:'Stop',show:cur==='RUNNING'},
+    {s:'TERMINATED',l:'Terminate',show:cur!=='TERMINATED',d:true}
+  ].filter(a=>a.show);
+  document.getElementById('sm-btns').innerHTML = acts.map(a=>
+    `<button type="button" class="btn ${a.d?'btn-danger':'btn-secondary'}" data-status="${a.s}">${a.l}</button>`
+  ).join('');
+  openModal('status-modal');
+}
+
+async function doStatus(id, status) {
+  if (status === 'TERMINATED' && !confirm('Terminate this service? This cannot be undone.')) return;
+  try {
+    await apiFetch('/services/'+id+'/status',{method:'PATCH',body:JSON.stringify({status})});
+    closeModal('status-modal');
+    showToast('Service ' + status.toLowerCase());
+    selectedSvc = null;
+    load();
+  } catch(e) { showToast('Failed: '+e.message,'error'); }
+}
+
+document.getElementById('launch-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn=document.getElementById('l-btn'); btn.disabled=true;
+  document.getElementById('l-btn-text').textContent='Launching...';
+  document.getElementById('l-spinner').classList.remove('hidden');
+  try {
+    await apiFetch('/services/launch',{method:'POST',body:JSON.stringify({
+      serviceType:document.getElementById('l-type').value,
+      serviceName:document.getElementById('l-name').value,
+      region:document.getElementById('l-region').value,
+      monthlyBudget:parseFloat(document.getElementById('l-budget').value)||100
+    })});
+    closeModal('launch-modal'); showToast('Service added');
+    document.getElementById('launch-form').reset(); document.getElementById('hint').textContent='';
+    load();
+  } catch(e) { showToast('Launch failed: '+e.message,'error'); }
+  finally { btn.disabled=false; document.getElementById('l-btn-text').textContent='Add service'; document.getElementById('l-spinner').classList.add('hidden'); }
+});
+</script>
+</body>
+</html>

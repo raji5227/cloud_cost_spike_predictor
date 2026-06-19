@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Alerts — CloudCost</title>
+<link rel="stylesheet" href="../css/shared.css"><link rel="stylesheet" href="../css/dashboard.css">
+</head>
+<body>
+<div class="bg-grid"></div>
+<div class="app-layout">
+  <aside id="sidebar"></aside>
+  <main class="main-content">
+    <div class="page-header">
+      <div><h1 class="page-title">Alerts</h1><p class="page-sub">Spending anomalies and budget notifications</p></div>
+      <button class="btn btn-secondary btn-sm" onclick="markAll()">Mark all read</button>
+    </div>
+    <div class="page-body">
+      <div style="display:flex;gap:8px;margin-bottom:20px;flex-wrap:wrap">
+        <button class="btn btn-primary btn-sm filter-btn" onclick="setFilter('ALL',this)">All</button>
+        <button class="btn btn-secondary btn-sm filter-btn" onclick="setFilter('UNREAD',this)">Unread</button>
+        <button class="btn btn-secondary btn-sm filter-btn" onclick="setFilter('SPIKE',this)">Spike</button>
+        <button class="btn btn-secondary btn-sm filter-btn" onclick="setFilter('ANOMALY',this)">Daily spend</button>
+        <button class="btn btn-secondary btn-sm filter-btn" onclick="setFilter('BUDGET_EXCEEDED',this)">Budget</button>
+      </div>
+      <div id="alerts-list"><div class="empty-state"><div style="display:flex;justify-content:center"><div class="spinner" style="width:32px;height:32px;border-width:3px"></div></div><div class="empty-title" style="margin-top:16px">Loading alerts...</div></div></div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+<script src="../js/shared.js"></script>
+<script>
+requireAuth(); injectSidebar();
+let allAlerts=[]; let filter='ALL';
+let lastAlertCount = 0;
+let alertsReady = false;
+document.addEventListener('DOMContentLoaded', () => { load(); setInterval(load, 10000); });
+
+async function load() {
+  try {
+    const r = await apiFetch('/alerts');
+    const next = r.data||[];
+    const unread = next.filter(a => !a.isRead).length;
+    if (alertsReady && next.length > lastAlertCount) {
+      showToast('New alert received', 'warning');
+    }
+    lastAlertCount = next.length;
+    alertsReady = true;
+    allAlerts = next;
+    render();
+    if (unread > 0) injectSidebar();
+  }
+  catch(e) { showToast('Failed to load alerts','error'); }
+}
+
+function setFilter(f, btn) {
+  filter = f;
+  document.querySelectorAll('.filter-btn').forEach(b => b.className='btn btn-secondary btn-sm filter-btn');
+  btn.className = 'btn btn-primary btn-sm filter-btn';
+  render();
+}
+
+function render() {
+  const el = document.getElementById('alerts-list');
+  let list = allAlerts;
+  if (filter==='UNREAD') list = list.filter(a=>!a.isRead);
+  else if (filter!=='ALL') list = list.filter(a=>a.alertType===filter);
+  if (!list.length) { el.innerHTML='<div class="empty-state"><div class="empty-title">No alerts</div><div class="empty-desc">No notifications match this filter.</div></div>'; return; }
+  const sc={CRITICAL:'#ef4444',HIGH:'#f97316',MEDIUM:'#f59e0b',LOW:'#0ea5e9'};
+  el.innerHTML = list.map(a=>`
+    <div class="alert-item ${a.isRead?'':'unread'}" id="alert-${a.id}">
+      <div class="alert-dot" style="background:${sc[a.severity]||'#64748b'}"></div>
+      <div style="flex:1;min-width:0">
+        <div class="alert-title">${a.title}</div>
+        <div class="alert-msg">${a.message}</div>
+        <div class="alert-meta">
+          <span style="font-size:11px;font-weight:700;color:${sc[a.severity]};text-transform:uppercase">${a.severity}</span>
+          <span style="font-size:11px;background:rgba(99,102,241,0.15);color:var(--accent-indigo);padding:2px 8px;border-radius:10px">${a.alertType}</span>
+          ${a.serviceName?`<span class="alert-time">${a.serviceName}</span>`:''}
+          ${a.costValue?`<span class="alert-time" style="font-family:var(--font-mono);color:var(--accent-blue)">$${parseFloat(a.costValue).toFixed(4)}</span>`:''}
+          <span class="alert-time">${relativeTime(a.createdAt)}</span>
+        </div>
+      </div>
+      ${!a.isRead?`<button class="btn btn-secondary btn-sm" onclick="markOne(${a.id})">Mark Read</button>`:'<span style="font-size:11px;color:var(--text-muted)">Read</span>'}
+    </div>`).join('');
+}
+
+async function markOne(id) {
+  try {
+    await apiFetch('/alerts/'+id+'/read',{method:'PATCH'});
+    const a = allAlerts.find(x=>x.id===id); if(a) a.isRead=true;
+    render(); injectSidebar();
+  } catch(e) { showToast('Failed','error'); }
+}
+
+async function markAll() {
+  try {
+    await apiFetch('/alerts/mark-read',{method:'POST'});
+    allAlerts.forEach(a=>a.isRead=true); render();
+    showToast('All alerts marked as read'); injectSidebar();
+  } catch(e) { showToast('Failed','error'); }
+}
+</script>
+</body>
+</html>

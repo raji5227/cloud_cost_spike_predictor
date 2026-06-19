@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Dashboard — CloudCost</title>
+<link rel="stylesheet" href="../css/shared.css"><link rel="stylesheet" href="../css/dashboard.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+<div class="bg-grid"></div>
+<div class="app-layout">
+  <aside id="sidebar"></aside>
+  <main class="main-content">
+    <div class="page-header">
+      <div><h1 class="page-title">Dashboard</h1><p class="page-sub" id="greeting">Loading...</p></div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <span id="last-refresh" style="font-size:12px;color:var(--text-muted)"></span>
+        <button class="btn btn-secondary btn-sm" onclick="loadAll()">Refresh</button>
+      </div>
+    </div>
+    <div class="page-body">
+      <div id="daily-alert-banner" class="hidden" style="margin-bottom:16px;padding:14px 18px;border-radius:var(--radius);border:1px solid rgba(239,68,68,0.35);background:rgba(239,68,68,0.06);align-items:flex-start;gap:14px">
+        <div style="width:4px;align-self:stretch;background:var(--accent-red);border-radius:2px;flex-shrink:0"></div>
+        <div style="flex:1">
+          <div style="font-weight:600;color:var(--text-primary);margin-bottom:4px;font-size:14px">Daily spend above average</div>
+          <div id="daily-alert-text" style="font-size:13px;color:var(--text-secondary);line-height:1.6"></div>
+        </div>
+        <a href="alerts.html" class="btn btn-secondary btn-sm">View alerts</a>
+      </div>
+      <div class="stats-grid">
+        <div class="stat-card"><div class="stat-label">Month to date</div><div class="stat-value" id="s-month">—</div><div class="stat-change" id="s-budget">—</div></div>
+        <div class="stat-card"><div class="stat-label">Today's spend</div><div class="stat-value" id="s-day">—</div><div class="stat-change" id="s-daily-avg">—</div></div>
+        <div class="stat-card"><div class="stat-label">Active services</div><div class="stat-value" id="s-svcs">—</div></div>
+        <div class="stat-card"><div class="stat-label">Unread alerts</div><div class="stat-value" id="s-alerts">—</div></div>
+      </div>
+      <div class="chart-container" style="margin-bottom:16px">
+        <div class="chart-header"><span class="chart-title">Monthly budget</span><span id="bgt-label" style="font-size:13px;color:var(--text-secondary)"></span></div>
+        <div class="progress-bar" style="height:10px"><div class="progress-fill" id="bgt-bar" style="width:0%"></div></div>
+        <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:12px;color:var(--text-muted)"><span>$0</span><span id="bgt-limit">—</span></div>
+      </div>
+      <div class="grid-2">
+        <div class="chart-container"><div class="chart-header"><span class="chart-title">Cost trend — last 7 days</span></div><canvas id="cost-chart" height="200"></canvas></div>
+        <div class="chart-container">
+          <div class="chart-header"><span class="chart-title">Recent alerts</span><a href="alerts.html" class="btn btn-secondary btn-sm">View all</a></div>
+          <div id="dash-alerts"><div class="empty-state" style="padding:32px"><div class="empty-title">No alerts</div><div class="empty-desc" style="margin-top:4px">Spending is within normal range</div></div></div>
+        </div>
+      </div>
+      <div class="chart-container">
+        <div class="chart-header"><span class="chart-title">Running services</span><a href="services.html" class="btn btn-primary btn-sm">Add service</a></div>
+        <div id="dash-svcs"><div class="empty-state"><div class="empty-title">No services running</div><div class="empty-desc">Add a service to begin tracking costs</div></div></div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+<script src="../js/shared.js"></script>
+<script>
+requireAuth();
+let chart = null;
+let dailyAlertNotified = false;
+let lastUnreadCount = 0;
+let dashboardReady = false;
+document.addEventListener('DOMContentLoaded', () => {
+  const user = getUser();
+  document.getElementById('greeting').textContent = 'Overview for ' + (user?.name?.split(' ')[0] || 'your account');
+  injectSidebar(); loadAll();
+  setInterval(loadAll, 10000);
+});
+
+async function loadAll() {
+  try {
+    const [d, sv, al] = await Promise.all([apiFetch('/dashboard'), apiFetch('/services'), apiFetch('/alerts')]);
+    const data = d.data; const svcs = sv.data||[]; const alerts = al.data||[];
+    document.getElementById('s-month').textContent = fmt$(data.monthCost, 4);
+    document.getElementById('s-day').textContent   = fmt$(data.todayCost ?? data.dayCost, 4);
+    document.getElementById('s-daily-avg').textContent = 'Avg daily: ' + fmt$(data.dailyAvgCost || 0, 4);
+    document.getElementById('s-svcs').textContent   = data.activeServices;
+    document.getElementById('s-alerts').textContent = data.unreadAlerts;
+    const banner = document.getElementById('daily-alert-banner');
+    const bannerText = document.getElementById('daily-alert-text');
+    if (data.dailyExpenseExceeded) {
+      const today = parseFloat(data.todayCost || 0);
+      const avg = parseFloat(data.dailyAvgCost || 0);
+      const pct = avg > 0 ? ((today - avg) / avg * 100).toFixed(1) : '0';
+      bannerText.textContent = `Today: ${fmt$(today, 4)} — ${pct}% above your 7-day daily average of ${fmt$(avg, 4)}. A notification was sent to your email.`;
+      banner.classList.remove('hidden');
+      banner.style.display = 'flex';
+      if (!dailyAlertNotified) {
+        showToast('Today\'s spend is above your daily average', 'warning');
+        dailyAlertNotified = true;
+      }
+    } else {
+      banner.classList.add('hidden');
+      banner.style.display = '';
+      dailyAlertNotified = false;
+    }
+    document.getElementById('s-budget').textContent = 'Budget: ' + fmt$(data.monthlyLimit) + '/month';
+    const pct = Math.min(100, (parseFloat(data.monthCost)/parseFloat(data.monthlyLimit))*100);
+    const bar = document.getElementById('bgt-bar');
+    bar.style.width = pct + '%';
+    bar.className = 'progress-fill' + (pct>=90?' danger':pct>=70?' warning':'');
+    document.getElementById('bgt-label').textContent = pct.toFixed(1) + '% used';
+    document.getElementById('bgt-limit').textContent = fmt$(data.monthlyLimit);
+    renderChart(data.recentCostRecords||[]);
+    renderAlerts(alerts.slice(0,5));
+    renderSvcs(svcs.filter(s=>s.status==='RUNNING').slice(0,8));
+    document.getElementById('last-refresh').textContent = 'Updated ' + new Date().toLocaleTimeString();
+    const unread = data.unreadAlerts || 0;
+    if (dashboardReady && unread > lastUnreadCount) {
+      showToast('New alert received — check Recent alerts', 'warning');
+    }
+    lastUnreadCount = unread;
+    dashboardReady = true;
+  } catch(e) { showToast('Load failed: '+e.message,'error'); }
+}
+
+function renderChart(records) {
+  const ctx = document.getElementById('cost-chart').getContext('2d');
+  if (chart) chart.destroy();
+  const grp = {}; 
+  records.forEach(r => { const k = new Date(r.time).toLocaleDateString('en',{month:'short',day:'numeric'}); grp[k]=(grp[k]||0)+parseFloat(r.cost); });
+  const labels = Object.keys(grp).slice(-15); const vals = labels.map(k=>grp[k]);
+  chart = new Chart(ctx,{type:'line',data:{labels,datasets:[{label:'Cost ($)',data:vals,borderColor:'#0ea5e9',backgroundColor:'rgba(14,165,233,0.08)',borderWidth:2,tension:0.4,fill:true,pointRadius:3,pointBackgroundColor:'#0ea5e9'}]},options:{responsive:true,plugins:{legend:{display:false}},scales:{x:{ticks:{color:'#3d6080',font:{size:10}},grid:{color:'#1e3354'}},y:{ticks:{color:'#3d6080',callback:v=>'$'+v.toFixed(4)},grid:{color:'#1e3354'}}}}});
+}
+
+function renderAlerts(alerts) {
+  const el = document.getElementById('dash-alerts');
+  if (!alerts.length) { el.innerHTML = '<div class="empty-state" style="padding:32px"><div class="empty-title">No alerts</div><div class="empty-desc" style="margin-top:4px">Spending is within normal range</div></div>'; return; }
+  const sc = {CRITICAL:'#ef4444',HIGH:'#f97316',MEDIUM:'#f59e0b',LOW:'#0ea5e9'};
+  el.innerHTML = alerts.map(a=>`<div class="alert-item ${a.isRead?'':'unread'}">
+    <div class="alert-dot" style="background:${sc[a.severity]||'#64748b'}"></div>
+    <div><div class="alert-title">${a.title}</div>
+    <div class="alert-meta"><span style="font-size:11px;font-weight:700;color:${sc[a.severity]}">${a.severity}</span><span class="alert-time">${relativeTime(a.createdAt)}</span></div></div></div>`).join('');
+}
+
+function renderSvcs(svcs) {
+  const el = document.getElementById('dash-svcs');
+  if (!svcs.length) { el.innerHTML = '<div class="empty-state"><div class="empty-title">No services running</div><div class="empty-desc">Add a service from the Services page</div></div>'; return; }
+  el.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Service</th><th>Type</th><th>Region</th><th>Status</th><th>This month</th><th>Rate / hr</th></tr></thead><tbody>'
+    + svcs.map(s=>`<tr><td><strong style="color:var(--text-primary)">${s.serviceName}</strong></td><td><code style="font-size:12px;color:var(--accent-cyan)">${s.serviceType}</code></td><td style="font-size:12px">${s.region}</td><td><span class="badge badge-${s.status.toLowerCase()}">${s.status}</span></td><td style="font-family:var(--font-mono);color:var(--accent-blue)">${fmt$(s.monthlyCost,4)}</td><td style="font-family:var(--font-mono);color:var(--text-muted)">${fmt$(s.hourlyRate,4)}</td></tr>`).join('')
+    + '</tbody></table></div>';
+}
+</script>
+</body>
+</html>
