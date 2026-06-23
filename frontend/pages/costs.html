@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Cost History — CloudCost</title>
+<link rel="stylesheet" href="../css/shared.css"><link rel="stylesheet" href="../css/dashboard.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+<div class="bg-grid"></div>
+<div class="app-layout">
+  <aside id="sidebar"></aside>
+  <main class="main-content">
+    <div class="page-header">
+      <div><h1 class="page-title">Cost History</h1><p class="page-sub">Track your cloud spending over time</p></div>
+      <button class="btn btn-secondary btn-sm" onclick="load()">Refresh</button>
+    </div>
+    <div class="page-body">
+      <div class="chart-container" style="margin-bottom:16px">
+        <div class="chart-header"><span class="chart-title">Cost Over Time</span></div>
+        <canvas id="main-chart" height="160"></canvas>
+      </div>
+      <div class="chart-container">
+        <div class="chart-header"><span class="chart-title">Recent Cost Records</span><span id="total-label" style="font-size:13px;color:var(--accent-blue);font-family:var(--font-mono)"></span></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Time</th><th>Service</th><th>Type</th><th>Cost</th></tr></thead>
+            <tbody id="cost-tbody"><tr><td colspan="4" style="text-align:center;padding:32px;color:var(--text-muted)">Loading...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast-container"></div>
+<script src="../js/shared.js"></script>
+<script>
+requireAuth(); injectSidebar();
+let chart = null;
+document.addEventListener('DOMContentLoaded', load);
+
+async function load() {
+  try {
+    const r = await apiFetch('/costs/history');
+    const records = r.data || [];
+    renderTable(records);
+    renderChart(records);
+    const total = records.reduce((s,r)=>s+parseFloat(r.cost),0);
+    document.getElementById('total-label').textContent = 'Total shown: ' + fmt$(total,4);
+  } catch(e) { showToast('Failed to load history','error'); }
+}
+
+function renderTable(records) {
+  const tbody = document.getElementById('cost-tbody');
+  if (!records.length) { tbody.innerHTML='<tr><td colspan="4" style="text-align:center;padding:32px;color:var(--text-muted)">No cost records yet. Launch a service to begin tracking.</td></tr>'; return; }
+  tbody.innerHTML = records.map(r=>`<tr>
+    <td style="font-size:12px">${fmtDate(r.recordedAt)}</td>
+    <td><strong style="color:var(--text-primary)">${serviceIcon(r.serviceType)} ${r.serviceName}</strong></td>
+    <td><code style="font-size:11px;color:var(--accent-cyan)">${r.serviceType}</code></td>
+    <td style="font-family:var(--font-mono);color:var(--accent-blue)">${fmt$(r.cost,4)}</td>
+  </tr>`).join('');
+}
+
+function renderChart(records) {
+  const ctx = document.getElementById('main-chart').getContext('2d');
+  if (chart) chart.destroy();
+  const grp={};
+  [...records].reverse().forEach(r=>{
+    const k=new Date(r.recordedAt).toLocaleDateString('en',{month:'short',day:'numeric'});
+    grp[k]=(grp[k]||0)+parseFloat(r.cost);
+  });
+  const labels=Object.keys(grp); const vals=labels.map(k=>grp[k]);
+  chart=new Chart(ctx,{type:'bar',data:{labels,datasets:[{label:'Daily Cost ($)',data:vals,backgroundColor:'rgba(14,165,233,0.25)',borderColor:'#0ea5e9',borderWidth:1,borderRadius:4}]},options:{responsive:true,plugins:{legend:{display:false}},scales:{x:{ticks:{color:'#3d6080',font:{size:10}},grid:{color:'#1e3354'}},y:{ticks:{color:'#3d6080',callback:v=>'$'+v.toFixed(4)},grid:{color:'#1e3354'}}}}});
+}
+</script>
+</body>
+</html>
